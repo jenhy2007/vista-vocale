@@ -1,6 +1,7 @@
 import streamlit as st
 import requests
 import json
+import re
 from io import BytesIO
 from datetime import datetime
 from gtts import gTTS
@@ -77,6 +78,7 @@ Analyze the image and create a cohesive A1 (Beginner) TPRS lesson umbrella.
 CRITICAL FORMATTING:
 - If CHINESE: You MUST provide Pinyin for 'target_word', 'target_sentence', 'target_text', and 'question'.
 - If ITALIAN/FRENCH: Leave pronunciation/pinyin empty ("").
+- Output valid JSON with NO trailing commas.
 
 Return STRICT JSON with these exact keys:
 {
@@ -103,6 +105,12 @@ Return STRICT JSON with these exact keys:
 # ==========================================
 # 3. SHARED HELPER FUNCTIONS
 # ==========================================
+def safe_parse_json(raw_text):
+    cleaned = raw_text.replace('```json', '').replace('```', '').strip()
+    # Remove any illegal trailing commas before } or ]
+    cleaned = re.sub(r',\s*([}\]])', r'\1', cleaned)
+    return json.loads(cleaned)
+
 def get_audio_bytes(text, lang_code):
     try:
         fp = BytesIO()
@@ -207,13 +215,12 @@ def render_parla_inside_lesson(data, lang):
 
     # Initialize Giulia's First TPRS Question from the Photo
     if "parla_history" not in st.session_state:
-        first_q = tprs_questions[0] if tprs_questions else f"Cosa vedi nella foto?"
+        first_q = tprs_questions[0] if tprs_questions else "Cosa vedi nella foto?"
         opening_line = f"Ciao! Guardiamo questa foto insieme. {first_q}"
         st.session_state.parla_history = [
             {"role": "model", "parts": [opening_line]}
         ]
         st.session_state.q_index = 1
-        # Generate opening audio automatically
         opening_audio = get_audio_bytes(opening_line, tts_lang_code)
         if opening_audio:
             st.session_state['parla_audio'] = opening_audio
@@ -281,7 +288,6 @@ def render_parla_inside_lesson(data, lang):
                 user_text = transcription.text.strip()
                 st.session_state.parla_history.append({"role": "user", "parts": [user_text]})
 
-                # Pick the next planned TPRS question to guide Giulia
                 idx = st.session_state.get("q_index", 1)
                 if idx < len(tprs_questions):
                     next_planned_q = tprs_questions[idx]
@@ -339,7 +345,7 @@ with col_reset:
                     del st.session_state[k]
             st.rerun()
 
-# STEP 1: PHOTO SELECTION (Shown when no active lesson, or inside an expander once active)
+# STEP 1: PHOTO SELECTION
 if 'lesson_data' not in st.session_state:
     t_upload, t_gallery = st.tabs(["📷 Snap/Upload Photo", "🖼️ Sample Gallery"])
     final_image_bytes = None
@@ -390,8 +396,7 @@ if 'lesson_data' not in st.session_state:
                             [prompt_text, {"mime_type": image_mime_type, "data": final_image_bytes}],
                             generation_config={"response_mime_type": "application/json"}
                         )
-                        raw_text = response.text
-                        clean_json = json.loads(raw_text.replace('```json', '').replace('```', '').strip())
+                        clean_json = safe_parse_json(response.text)
                         st.session_state['lesson_data'] = clean_json
                         st.session_state['current_lang_config'] = current_lang
                         st.session_state['lesson_image_bytes'] = final_image_bytes
@@ -399,7 +404,7 @@ if 'lesson_data' not in st.session_state:
                     except Exception as e:
                         st.error(f"Error: {e}")
 
-# STEP 2: UNIFIED LESSON UMBRELLA (Vocab -> Dialogue -> Story -> Parla TPRS -> Save)
+# STEP 2: UNIFIED LESSON UMBRELLA
 else:
     data = st.session_state['lesson_data']
     lang = st.session_state['current_lang_config']
@@ -454,29 +459,4 @@ else:
         for chunk in data.get('story', []):
             col_text, col_audio = st.columns([3, 1])
             with col_text:
-                if isinstance(chunk, dict):
-                    text = get_any(chunk, ['target_text', 'text', 'content', 'sentence'])
-                    pron = get_any(chunk, ['pronunciation', 'pinyin'])
-                    st.markdown(f"📖 {text}")
-                    if pron: st.markdown(f"<div class='pinyin'>{pron}</div>", unsafe_allow_html=True)
-                elif isinstance(chunk, str):
-                    text = chunk
-                    st.markdown(f"📖 {chunk}")
-            with col_audio:
-                ab = get_audio_bytes(text, lang['code'])
-                if ab: st.audio(ab, format='audio/mp3')
-            st.divider()
-
-    with t_parla:
-        render_parla_inside_lesson(data, lang)
-
-    with t_save:
-        st.header("💾 Save Complete Lesson + Parla Log")
-        lesson_text = create_lesson_file(data, lang['name'])
-        st.text_area("Copy text below:", value=lesson_text, height=320)
-        st.download_button(
-            label=f"📥 Download Full Lesson & Transcript (.txt)",
-            data=lesson_text,
-            file_name=f"Vista_Vocale_{lang['name']}_{datetime.now().strftime('%Y%m%d')}.txt",
-            mime="text/plain"
-        )
+                if isinstance
