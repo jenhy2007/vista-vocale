@@ -1,8 +1,6 @@
 import streamlit as st
 import requests
 import json
-import base64
-import time
 from io import BytesIO
 from datetime import datetime
 from gtts import gTTS
@@ -90,27 +88,6 @@ Return STRICT JSON with these exact keys:
 # ==========================================
 # 3. SHARED HELPER FUNCTIONS
 # ==========================================
-def get_prioritized_models():
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={API_KEY}"
-    try:
-        response = requests.get(url)
-        if response.status_code != 200: return []
-        data = response.json()
-        valid_models = []
-        for m in data.get('models', []):
-            name = m['name']
-            if "generateContent" not in m.get('supportedGenerationMethods', []): continue
-            if "tts" in name.lower() or "embedding" in name.lower(): continue
-            valid_models.append(name)
-        def sort_key(name):
-            if "gemini-3" in name: return 0
-            if "gemini-2.5-flash" in name and "lite" not in name: return 1
-            if "gemini-2.5" in name and "lite" not in name: return 2
-            return 50 
-        valid_models.sort(key=sort_key)
-        return valid_models
-    except: return []
-
 def get_audio_bytes(text, lang_code):
     try:
         fp = BytesIO()
@@ -165,16 +142,18 @@ def run_photo_app():
         "🇫🇷 French": { "code": "fr", "name": "French", "super7": "être, avoir, vouloir, aller, aimer, il y a, pouvoir" },
         "🇨🇳 Chinese": { "code": "zh-CN", "name": "Mandarin Chinese", "super7": "是 (shì), 有 (yǒu), 要 (yào), 去 (qù), 喜欢 (xǐhuān), 在 (zài), 能 (néng)" }
     }
-    
-    my_models = get_prioritized_models()
 
     t_upload, t_gallery = st.tabs(["📷 Snap/Upload", "🖼️ Gallery"])
     final_image_bytes = None
+    image_mime_type = "image/jpeg"
 
     with t_upload:
         st.info("Tip: Take photo first, then upload!")
         uploaded_file = st.file_uploader("Upload Image:", type=["jpg", "png", "jpeg", "webp"])
-        if uploaded_file: final_image_bytes = uploaded_file.getvalue()
+        if uploaded_file:
+            final_image_bytes = uploaded_file.getvalue()
+            if uploaded_file.type:
+                image_mime_type = uploaded_file.type
 
     with t_gallery:
         GALLERY = {
@@ -189,7 +168,9 @@ def run_photo_app():
             try:
                 headers = {'User-Agent': 'Mozilla/5.0'}
                 resp = requests.get(GALLERY[choice], headers=headers, timeout=5)
-                if resp.status_code == 200: final_image_bytes = resp.content
+                if resp.status_code == 200:
+                    final_image_bytes = resp.content
+                    image_mime_type = "image/jpeg"
             except: pass
 
     st.markdown("---")
@@ -201,34 +182,23 @@ def run_photo_app():
             selected_lang_key = st.selectbox("Target Language:", list(LANG_CONFIG.keys()), index=0)
             current_lang = LANG_CONFIG[selected_lang_key]
             
-            # UPDATED BUTTON LABEL & CSS HANDLES COLOR
             if st.button(f"Click to Generate {current_lang['name']} Lesson", type="primary"):
-                if not my_models:
-                     st.error("No models found.")
-                else:
-                    with st.spinner("Analyzing image..."):
-                        model_name = my_models[0]
-                        url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={API_KEY}"
-                        b64_image = base64.b64encode(final_image_bytes).decode('utf-8')
-                        
-                        prompt_text = PROMPT_TEMPLATE.replace("LANGUAGE_TARGET", current_lang['name'])
-                        prompt_text = prompt_text.replace("SUPER_7_VERBS", current_lang['super7'])
-                        
-                        payload = {"contents": [{"parts": [{"text": prompt_text}, {"inline_data": {"mime_type": "image/jpeg", "data": b64_image}}]}], "generation_config": {"response_mime_type": "application/json"}}
-                        
-                        try:
-                            resp = requests.post(url, json=payload, headers={'Content-Type': 'application/json'})
-                            if resp.status_code == 200:
-                                res_json = resp.json()
-                                if 'candidates' in res_json:
-                                    raw_text = res_json['candidates'][0]['content']['parts'][0]['text']
-                                    clean_json = json.loads(raw_text.replace('```json','').replace('```',''))
-                                    st.session_state['lesson_data'] = clean_json
-                                    st.session_state['current_lang_config'] = current_lang
-                                else: st.error("AI returned no candidates.")
-                            else: st.error(f"Error {resp.status_code}: {resp.text}")
-                        except Exception as e:
-                            st.error(f"Error: {e}")
+                with st.spinner("Analyzing image..."):
+                    prompt_text = PROMPT_TEMPLATE.replace("LANGUAGE_TARGET", current_lang['name'])
+                    prompt_text = prompt_text.replace("SUPER_7_VERBS", current_lang['super7'])
+                    
+                    try:
+                        model_photo = genai.GenerativeModel("gemini-2.5-flash")
+                        response = model_photo.generate_content(
+                            [prompt_text, {"mime_type": image_mime_type, "data": final_image_bytes}],
+                            generation_config={"response_mime_type": "application/json"}
+                        )
+                        raw_text = response.text
+                        clean_json = json.loads(raw_text.replace('```json', '').replace('```', '').strip())
+                        st.session_state['lesson_data'] = clean_json
+                        st.session_state['current_lang_config'] = current_lang
+                    except Exception as e:
+                        st.error(f"Error: {e}")
 
     # DISPLAY LESSON
     if 'lesson_data' in st.session_state:
