@@ -58,7 +58,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==========================================
-# 2. THE PROMPT TEMPLATE (Generates Lesson + TPRS Circling Questions)
+# 2. THE PROMPT TEMPLATE
 # ==========================================
 PROMPT_TEMPLATE = """
 You are an expert TPRS LANGUAGE_TARGET teacher.
@@ -107,7 +107,6 @@ Return STRICT JSON with these exact keys:
 # ==========================================
 def safe_parse_json(raw_text):
     cleaned = raw_text.replace('```json', '').replace('```', '').strip()
-    # Remove any illegal trailing commas before } or ]
     cleaned = re.sub(r',\s*([}\]])', r'\1', cleaned)
     return json.loads(cleaned)
 
@@ -178,14 +177,13 @@ def create_lesson_file(data, lang_name):
     return text
 
 # ==========================================
-# 4. EMBEDDED PARLA (Always Inside the Photo Lesson Umbrella)
+# 4. EMBEDDED PARLA (Inside Photo Lesson Umbrella)
 # ==========================================
 def render_parla_inside_lesson(data, lang):
     target_lang_name = lang['name']
     tts_lang_code = lang['code']
     vocab_str, story_str, tprs_questions = build_umbrella_context(data)
 
-    # Umbrella Context Banner (Photo + Words + Story)
     col_thumb, col_ctx = st.columns([1, 3.2])
     with col_thumb:
         if 'lesson_image_bytes' in st.session_state:
@@ -200,7 +198,6 @@ def render_parla_inside_lesson(data, lang):
             unsafe_allow_html=True
         )
 
-    # Show Planned TPRS Questions as Optional Visual Reference
     if tprs_questions:
         with st.expander("📋 View Planned TPRS Questions (Optional Hint)", expanded=False):
             for idx, q_obj in enumerate(data.get('tprs_questions', []), 1):
@@ -213,7 +210,6 @@ def render_parla_inside_lesson(data, lang):
                     if q_pin:
                         st.markdown(f"<div class='pinyin'>{q_pin}</div>", unsafe_allow_html=True)
 
-    # Initialize Giulia's First TPRS Question from the Photo
     if "parla_history" not in st.session_state:
         first_q = tprs_questions[0] if tprs_questions else "Cosa vedi nella foto?"
         opening_line = f"Ciao! Guardiamo questa foto insieme. {first_q}"
@@ -226,7 +222,6 @@ def render_parla_inside_lesson(data, lang):
             st.session_state['parla_audio'] = opening_audio
             st.session_state['parla_trigger'] = True
 
-    # Controls Bar: Restart Parla or Skip to Next TPRS Question
     c_ctrl1, c_ctrl2 = st.columns(2)
     with c_ctrl1:
         if st.button("🔄 Restart TPRS Questions", key="restart_parla_btn"):
@@ -250,7 +245,6 @@ def render_parla_inside_lesson(data, lang):
                 st.session_state['parla_trigger'] = True
             st.rerun()
 
-    # English Helper Box
     english_text = st.text_input(
         f"Need a word? Type English + Enter ({target_lang_name}):",
         placeholder="e.g. Yes, there is a coffee on the table",
@@ -261,13 +255,11 @@ def render_parla_inside_lesson(data, lang):
         trans = model_h.generate_content(f"Translate '{english_text}' to simple A1 {target_lang_name}. Give ONE short natural phrase.")
         st.markdown(f"<div class='success-box'>💬 {trans.text}</div>", unsafe_allow_html=True)
 
-    # Chat Bubbles (Latest 6 turns)
     for message in st.session_state.parla_history[-6:]:
         role_class = "user-msg" if message["role"] == "user" else "ai-msg"
         prefix = "👤 Tu:" if message["role"] == "user" else "🗣️ Giulia:"
         st.markdown(f"<div class='chat-box {role_class}'><b>{prefix}</b> {message['parts'][0]}</div>", unsafe_allow_html=True)
 
-    # Walkie-Talkie Microphone
     c1, c2, c3 = st.columns([1, 2, 1])
     with c2:
         audio = mic_recorder(
@@ -333,7 +325,6 @@ LANG_CONFIG = {
     "🇨🇳 Chinese": { "code": "zh-CN", "name": "Mandarin Chinese", "super7": "是 (shì), 有 (yǒu), 要 (yào), 去 (qù), 喜欢 (xǐhuān), 在 (zài), 能 (néng)" }
 }
 
-# Top Header with Always-Available "New Photo" Reset Button
 col_title, col_reset = st.columns([4, 1.3])
 with col_title:
     st.title("📷 Vista Vocale — Photo TPRS Umbrella")
@@ -345,7 +336,6 @@ with col_reset:
                     del st.session_state[k]
             st.rerun()
 
-# STEP 1: PHOTO SELECTION
 if 'lesson_data' not in st.session_state:
     t_upload, t_gallery = st.tabs(["📷 Snap/Upload Photo", "🖼️ Sample Gallery"])
     final_image_bytes = None
@@ -404,7 +394,6 @@ if 'lesson_data' not in st.session_state:
                     except Exception as e:
                         st.error(f"Error: {e}")
 
-# STEP 2: UNIFIED LESSON UMBRELLA
 else:
     data = st.session_state['lesson_data']
     lang = st.session_state['current_lang_config']
@@ -434,29 +423,4 @@ else:
                     if pron: st.markdown(f"<div class='pinyin'>{pron}</div>", unsafe_allow_html=True)
                     st.markdown(f"_{sent}_ — **{trans}**")
                 with col_b:
-                    ab = get_audio_bytes(f"{word}... {sent}", lang['code'])
-                    if ab: st.audio(ab, format='audio/mp3')
-                st.divider()
-
-    with t_dialogue:
-        for turn in data.get('conversation', []):
-            if isinstance(turn, dict):
-                col_text, col_audio = st.columns([3, 1])
-                speaker = get_any(turn, ['speaker', 'role'], 'Speaker')
-                text = get_any(turn, ['target_text', 'text', 'content', 'message', 'sentence'])
-                pron = get_any(turn, ['pronunciation', 'pinyin'])
-                with col_text:
-                    st.markdown(f"**{speaker}**: {text}")
-                    if pron: st.markdown(f"<div class='pinyin'>{pron}</div>", unsafe_allow_html=True)
-                with col_audio:
-                    ab = get_audio_bytes(text, lang['code'])
-                    if ab: st.audio(ab, format='audio/mp3')
-            else:
-                st.write(turn)
-            st.divider()
-
-    with t_story:
-        for chunk in data.get('story', []):
-            col_text, col_audio = st.columns([3, 1])
-            with col_text:
-                if isinstance
+                    ab = get_
