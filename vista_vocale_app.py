@@ -172,7 +172,7 @@ def create_lesson_file(data, lang_name):
     if "parla_history" in st.session_state and st.session_state["parla_history"]:
         text += "\n5. PARLA VOICE LOG\n------------------\n"
         for msg in st.session_state["parla_history"]:
-            role = "ME" if msg["role"] == "user" else "GIULIA"
+            role = "ME" if msg["role"] == "user" else "MARCO"
             text += f"{role}: {msg['parts'][0]}\n"
     return text
 
@@ -212,11 +212,12 @@ def render_parla_inside_lesson(data, lang):
 
     if "parla_history" not in st.session_state:
         first_q = tprs_questions[0] if tprs_questions else "Cosa vedi nella foto?"
-        opening_line = f"Ciao! Guardiamo questa foto insieme. {first_q}"
+        opening_line = f"Ciao! Sono Marco. Guardiamo questa foto insieme. {first_q}"
         st.session_state.parla_history = [
             {"role": "model", "parts": [opening_line]}
         ]
         st.session_state.q_index = 1
+        st.session_state['parla_finished'] = False
         opening_audio = get_audio_bytes(opening_line, tts_lang_code)
         if opening_audio:
             st.session_state['parla_audio'] = opening_audio
@@ -225,10 +226,9 @@ def render_parla_inside_lesson(data, lang):
     c_ctrl1, c_ctrl2 = st.columns(2)
     with c_ctrl1:
         if st.button("🔄 Restart TPRS Questions", key="restart_parla_btn"):
-            if "parla_history" in st.session_state:
-                del st.session_state["parla_history"]
-            if "parla_audio" in st.session_state:
-                del st.session_state["parla_audio"]
+            for k in ["parla_history", "parla_audio", "parla_finished", "q_index"]:
+                if k in st.session_state:
+                    del st.session_state[k]
             st.rerun()
     with c_ctrl2:
         if st.button("⏭️ Next TPRS Question", key="next_q_btn"):
@@ -237,7 +237,7 @@ def render_parla_inside_lesson(data, lang):
                 next_q = tprs_questions[idx]
                 st.session_state.q_index = idx + 1
             else:
-                next_q = "Bravissimo! Abbiamo finito le domande. Cosa ti piace di più in questa foto?"
+                next_q = "Bravissima! Abbiamo finito le domande. Cosa ti piace di più in questa foto?"
             st.session_state.parla_history.append({"role": "model", "parts": [next_q]})
             audio_fp = get_audio_bytes(next_q, tts_lang_code)
             if audio_fp:
@@ -257,7 +257,7 @@ def render_parla_inside_lesson(data, lang):
 
     for message in st.session_state.parla_history[-6:]:
         role_class = "user-msg" if message["role"] == "user" else "ai-msg"
-        prefix = "👤 Tu:" if message["role"] == "user" else "🗣️ Giulia:"
+        prefix = "👤 Tu:" if message["role"] == "user" else "🗣️ Marco:"
         st.markdown(f"<div class='chat-box {role_class}'><b>{prefix}</b> {message['parts'][0]}</div>", unsafe_allow_html=True)
 
     c1, c2, c3 = st.columns([1, 2, 1])
@@ -280,23 +280,40 @@ def render_parla_inside_lesson(data, lang):
                 user_text = transcription.text.strip()
                 st.session_state.parla_history.append({"role": "user", "parts": [user_text]})
 
-                idx = st.session_state.get("q_index", 1)
-                if idx < len(tprs_questions):
-                    next_planned_q = tprs_questions[idx]
-                    st.session_state.q_index = idx + 1
-                    question_goal = f"Then ask this next simple TPRS question: '{next_planned_q}'"
-                else:
-                    question_goal = "Then ask 1 final simple personal question (PQA) connecting the photo to the student's life."
+                goodbye_words = [
+                    "alla prossima", "a presto", "arrivederci", "ciao ciao",
+                    "ciao marco", "basta", "fine", "au revoir", "à bientôt", "再见", "拜拜"
+                ]
+                is_goodbye = any(w in user_text.lower() for w in goodbye_words)
 
                 model_chat = genai.GenerativeModel("gemini-2.5-flash")
                 chat = model_chat.start_chat(history=st.session_state.parla_history)
-                tutor_prompt = (
-                    f"You are Giulia, a warm A1 {target_lang_name} TPRS tutor. "
-                    f"Stay strictly inside this photo lesson umbrella — Vocabulary: [{vocab_str}]; Story: [{story_str}]. "
-                    f"1. Gently confirm or recast the student's answer in 1 very short, simple {target_lang_name} sentence. "
-                    f"2. {question_goal} "
-                    f"Keep your entire reply under 2 short sentences at A1 beginner level."
-                )
+
+                if is_goodbye:
+                    tutor_prompt = (
+                        f"You are Marco, a warm male A1 {target_lang_name} TPRS tutor. "
+                        f"The student is saying goodbye to end the lesson. "
+                        f"Praise her effort and say a warm goodbye in 1 short {target_lang_name} sentence. "
+                        f"DO NOT ask any more questions."
+                    )
+                    st.session_state['parla_finished'] = True
+                else:
+                    idx = st.session_state.get("q_index", 1)
+                    if idx < len(tprs_questions):
+                        next_planned_q = tprs_questions[idx]
+                        st.session_state.q_index = idx + 1
+                        question_goal = f"Then ask this next simple TPRS question: '{next_planned_q}'"
+                    else:
+                        question_goal = "Then ask 1 final simple personal question (PQA) connecting the photo to the student's life."
+
+                    tutor_prompt = (
+                        f"You are Marco, a warm male A1 {target_lang_name} TPRS tutor. "
+                        f"Stay strictly inside this photo lesson umbrella — Vocabulary: [{vocab_str}]; Story: [{story_str}]. "
+                        f"1. Gently confirm or recast the student's answer in 1 very short, simple {target_lang_name} sentence. "
+                        f"2. {question_goal} "
+                        f"Keep your entire reply under 2 short sentences at A1 beginner level."
+                    )
+
                 response = chat.send_message(tutor_prompt)
                 ai_text = response.text.strip()
                 st.session_state.parla_history.append({"role": "model", "parts": [ai_text]})
@@ -309,8 +326,11 @@ def render_parla_inside_lesson(data, lang):
             except Exception as e:
                 st.error(f"Error: {e}")
 
+    if st.session_state.get('parla_finished'):
+        st.success("🎉 Session complete! Go to Tab 5️⃣ Save All to download your lesson & transcript.")
+
     if 'parla_audio' in st.session_state:
-        st.markdown("### 🔊 Replay Giulia:")
+        st.markdown("### 🔊 Replay Marco:")
         should_auto = st.session_state.get('parla_trigger', False)
         st.audio(st.session_state['parla_audio'], format='audio/mp3', autoplay=should_auto)
         if should_auto:
@@ -331,7 +351,7 @@ with col_title:
 with col_reset:
     if 'lesson_data' in st.session_state:
         if st.button("⬅️ Choose New Photo"):
-            for k in ['lesson_data', 'current_lang_config', 'lesson_image_bytes', 'parla_history', 'parla_audio', 'q_index']:
+            for k in ['lesson_data', 'current_lang_config', 'lesson_image_bytes', 'parla_history', 'parla_audio', 'parla_finished', 'q_index']:
                 if k in st.session_state:
                     del st.session_state[k]
             st.rerun()
