@@ -73,7 +73,8 @@ Rules:
 4. If the learner forgets an article (il, la, un, una), gently echo the correct phrase in your reply without lecturing (e.g., "Sì, la mela!").
 5. Always respond ONLY in {lang}—do NOT include English translations or parentheses unless the student explicitly says "Non capisco", "Che cosa", or "English".
 6. If the student's transcribed message looks garbled or like a speech-to-text typo (e.g., "sposa" instead of "borsa"), warmly clarify in 1 short {lang} sentence without lecturing: "Sì, la borsa!" or "Scusa, puoi ripetere?"
-7. Goal for this turn: {question_goal}"""
+7. If the student is actually saying goodbye to end the lesson (NOT just greeting you at the start like "Ciao Marco, sono..."), praise them warmly, say goodbye in 1 short {lang} sentence, DO NOT ask another question, and append [END] at the very end of your reply.
+8. Goal for this turn: {question_goal}"""
     },
     2: {
         "label": "2 — Just Right (Guided TPRS A1–A2)",
@@ -84,9 +85,11 @@ Rules:
 1. Stay strictly inside the photo lesson umbrella — Vocabulary: [{vocab}]; Story: [{story}].
 2. Speak in 1–2 short, clear sentences per turn (maximum 10–12 words).
 3. Gently confirm or recast any missing articles or minor errors naturally inside your response before asking the next question.
-4. If the student's transcribed message looks garbled, out of context, or like a speech-to-text typo (e.g., "appresto" instead of "a presto", or "riso" instead of "sorriso"), do NOT ignore it—warmly clarify in 1 short sentence: "Scusa, puoi ripetere? Intendi '...'?"
-5. Keep the pace conversational and encouraging; never ask more than one question per turn.
-6. Goal for this turn: {question_goal}"""
+4. Always respond ONLY in {lang}—do NOT include English translations unless the student explicitly asks.
+5. If the student's transcribed message looks garbled or like a speech-to-text typo, warmly clarify in 1 short {lang} sentence: "Scusa, puoi ripetere? Intendi '...'?"
+6. Keep the pace conversational and encouraging; never ask more than one question per turn.
+7. If the student is actually saying goodbye to end the lesson (NOT just greeting you at the start like "Ciao Marco, sono..."), praise them warmly, say goodbye in 1 short {lang} sentence, DO NOT ask another question, and append [END] at the very end of your reply.
+8. Goal for this turn: {question_goal}"""
     },
     3: {
         "label": "3 — Harder (Natural Story / A2+)",
@@ -97,10 +100,12 @@ Rules:
 1. Build naturally from the photo lesson umbrella — Vocabulary: [{vocab}]; Story: [{story}].
 2. Speak naturally in 2–3 sentences per turn with light storytelling details and emotions.
 3. Go beyond basic circling: ask "why" (perché), "how" (come), and personalized PQA questions connecting the photo to the learner's real life.
-4. If the student's transcribed message looks garbled, out of context, or like a speech-to-text typo (e.g., "appresto" instead of "a presto", or "riso" instead of "sorriso"), warmly clarify: "Scusa, non ho capito bene. Intendi '...'?"
-5. Give brief, natural recasts if needed, keeping the conversation flowing like a real phone call.
-6. Keep your entire reply under 3 sentences so the learner does most of the talking.
-7. Goal for this turn: {question_goal}"""
+4. Always respond ONLY in {lang}.
+5. If the student's transcribed message looks garbled or like a speech-to-text typo, warmly clarify: "Scusa, non ho capito bene. Intendi '...'?"
+6. Give brief, natural recasts if needed, keeping the conversation flowing like a real phone call.
+7. Keep your entire reply under 3 sentences so the learner does most of the talking.
+8. If the student is actually saying goodbye to end the lesson (NOT just greeting you at the start like "Ciao Marco, sono..."), praise them warmly, say goodbye in 1 short {lang} sentence, DO NOT ask another question, and append [END] at the very end of your reply.
+9. Goal for this turn: {question_goal}"""
     }
 }
 
@@ -346,49 +351,38 @@ def render_parla_inside_lesson(data, lang):
                 user_text = transcription.text.strip()
                 st.session_state.parla_history.append({"role": "user", "parts": [user_text]})
 
-                goodbye_words = [
-                    "alla prossima", "a presto", "appresto", "ha presto",
-                    "arrivederci", "ciao ciao", "ciao marco", "basta", "fine",
-                    "au revoir", "à bientôt", "再见", "拜拜"
-                ]
-                is_goodbye = any(w in user_text.lower() for w in goodbye_words)
-
                 model_chat = genai.GenerativeModel("gemini-2.5-flash")
                 chat = model_chat.start_chat(history=st.session_state.parla_history)
 
-                if is_goodbye:
-                    tutor_prompt = (
-                        f"You are Marco, a warm male A1 {target_lang_name} TPRS tutor. "
-                        f"The student is saying goodbye to end the lesson. "
-                        f"Praise her effort and say a warm goodbye in 1 short {target_lang_name} sentence. "
-                        f"DO NOT ask any more questions."
+                idx = st.session_state.get("q_index", 1)
+                if idx < len(tprs_questions):
+                    next_planned_q = tprs_questions[idx]
+                    st.session_state.q_index = idx + 1
+                    question_goal = (
+                        f"Do NOT repeat any earlier question from the chat history. "
+                        f"Ask this next planned TPRS question: '{next_planned_q}'"
                     )
-                    st.session_state['parla_finished'] = True
                 else:
-                    idx = st.session_state.get("q_index", 1)
-                    if idx < len(tprs_questions):
-                        next_planned_q = tprs_questions[idx]
-                        st.session_state.q_index = idx + 1
-                        question_goal = (
-                            f"Do NOT repeat any earlier question from the chat history. "
-                            f"Ask this next planned TPRS question: '{next_planned_q}'"
-                        )
-                    else:
-                        question_goal = (
-                            "All 6 planned questions are finished! Do NOT repeat 'Hai un bel sorriso?' "
-                            "or any earlier question from the chat history. Instead, respond warmly to what the student just said, "
-                            "and ask ONE brand-new, different question about the photo or story."
-                        )
-
-                    tutor_prompt = current_tier["rules"].format(
-                        lang=target_lang_name,
-                        vocab=vocab_str,
-                        story=story_str,
-                        question_goal=question_goal
+                    question_goal = (
+                        "All 6 planned questions are finished! Do NOT repeat any earlier question from the chat history. "
+                        "Instead, respond warmly to what the student just said, and ask ONE brand-new, different question about the photo or story."
                     )
+
+                tutor_prompt = current_tier["rules"].format(
+                    lang=target_lang_name,
+                    vocab=vocab_str,
+                    story=story_str,
+                    question_goal=question_goal
+                )
 
                 response = chat.send_message(tutor_prompt)
                 ai_text = response.text.strip()
+
+                # AI-smart goodbye detection via hidden [END] tag
+                if "[END]" in ai_text:
+                    ai_text = ai_text.replace("[END]", "").strip()
+                    st.session_state['parla_finished'] = True
+
                 st.session_state.parla_history.append({"role": "model", "parts": [ai_text]})
 
                 audio_fp = get_audio_bytes(ai_text, tts_lang_code, slow=use_slow_audio)
