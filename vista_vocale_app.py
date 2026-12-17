@@ -58,7 +58,67 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==========================================
-# 2. THE PROMPT TEMPLATE
+# 2. MARCO 3-TIER TPRS CONFIG
+# ==========================================
+MARCO_TIERS = {
+    1: {
+        "label": "1 — Easier (Falstaff / True Beginner A1)",
+        "desc": "Short 5–7 word sentences, either/or choices, slower audio.",
+        "slow": True,
+        "rules": """You are Marco, a warm, patient male A1 {lang} TPRS tutor for a true beginner.
+Rules:
+1. Stay strictly inside the photo lesson umbrella — Vocabulary: [{vocab}]; Story: [{story}].
+2. Speak in ONE very short sentence per turn (maximum 5–7 words).
+3. Always ask either/or or yes/no circling questions that give the learner the exact words AND articles (e.g., "È il gatto o il cane?").
+4. If the learner forgets an article (il, la, un, una), gently echo the correct phrase in your reply without lecturing (e.g., "Sì, la mela!").
+5. If the learner says "Non capisco", "Ripeti", or "Piano", repeat the exact same question in even simpler {lang} with the English hint in parentheses.
+6. Goal for this turn: {question_goal}"""
+    },
+    2: {
+        "label": "2 — Just Right (Guided TPRS A1–A2)",
+        "desc": "1–2 short sentences, circling + a few open questions.",
+        "slow": False,
+        "rules": """You are Marco, a friendly male A1–A2 {lang} TPRS tutor for a high-beginner.
+Rules:
+1. Stay strictly inside the photo lesson umbrella — Vocabulary: [{vocab}]; Story: [{story}].
+2. Speak in 1–2 short, clear sentences per turn (maximum 10–12 words).
+3. Gently confirm or recast any missing articles or minor errors naturally inside your response before asking the next question.
+4. Keep the pace conversational and encouraging; never ask more than one question per turn.
+5. Goal for this turn: {question_goal}"""
+    },
+    3: {
+        "label": "3 — Harder (Natural Story / A2+)",
+        "desc": "2–3 natural sentences, why/how & personalized PQA.",
+        "slow": False,
+        "rules": """You are Marco, an expressive male A2+ {lang} TPRS tutor for an advancing beginner.
+Rules:
+1. Build naturally from the photo lesson umbrella — Vocabulary: [{vocab}]; Story: [{story}].
+2. Speak naturally in 2–3 sentences per turn with light storytelling details and emotions.
+3. Go beyond basic circling: ask "why" (perché), "how" (come), and personalized PQA questions connecting the photo to the learner's real life.
+4. Give brief, natural recasts if needed, keeping the conversation flowing like a real phone call.
+5. Keep your entire reply under 3 sentences so the learner does most of the talking.
+6. Goal for this turn: {question_goal}"""
+    }
+}
+
+if "marco_tier" not in st.session_state:
+    st.session_state["marco_tier"] = 1
+
+# Optional sidebar switcher for changing Marco's level mid-chat
+with st.sidebar:
+    st.markdown("### 🗣️ Marco's Level")
+    tier_choice = st.radio(
+        "Parla Difficulty:",
+        options=[1, 2, 3],
+        format_func=lambda x: MARCO_TIERS[x]["label"],
+        index=[1, 2, 3].index(st.session_state["marco_tier"]),
+        key="marco_tier_radio"
+    )
+    st.session_state["marco_tier"] = tier_choice
+    st.caption(MARCO_TIERS[tier_choice]["desc"])
+
+# ==========================================
+# 3. THE PROMPT TEMPLATE
 # ==========================================
 PROMPT_TEMPLATE = """
 You are an expert TPRS LANGUAGE_TARGET teacher.
@@ -103,17 +163,17 @@ Return STRICT JSON with these exact keys:
 """
 
 # ==========================================
-# 3. SHARED HELPER FUNCTIONS
+# 4. SHARED HELPER FUNCTIONS
 # ==========================================
 def safe_parse_json(raw_text):
     cleaned = raw_text.replace('```json', '').replace('```', '').strip()
     cleaned = re.sub(r',\s*([}\]])', r'\1', cleaned)
     return json.loads(cleaned)
 
-def get_audio_bytes(text, lang_code):
+def get_audio_bytes(text, lang_code, slow=False):
     try:
         fp = BytesIO()
-        gTTS(text=text, lang=lang_code).write_to_fp(fp)
+        gTTS(text=text, lang=lang_code, slow=slow).write_to_fp(fp)
         fp.seek(0)
         return fp
     except:
@@ -170,19 +230,22 @@ def create_lesson_file(data, lang_name):
         if isinstance(q, dict):
             text += f"- [{get_any(q, ['step'])}] {get_any(q, ['question'])} ({get_any(q, ['english_hint'])})\n"
     if "parla_history" in st.session_state and st.session_state["parla_history"]:
-        text += "\n5. PARLA VOICE LOG\n------------------\n"
+        tier_label = MARCO_TIERS[st.session_state.get("marco_tier", 1)]["label"]
+        text += f"\n5. PARLA VOICE LOG ({tier_label})\n------------------\n"
         for msg in st.session_state["parla_history"]:
             role = "ME" if msg["role"] == "user" else "MARCO"
             text += f"{role}: {msg['parts'][0]}\n"
     return text
 
 # ==========================================
-# 4. EMBEDDED PARLA (Inside Photo Lesson Umbrella)
+# 5. EMBEDDED PARLA (Inside Photo Lesson Umbrella)
 # ==========================================
 def render_parla_inside_lesson(data, lang):
     target_lang_name = lang['name']
     tts_lang_code = lang['code']
     vocab_str, story_str, tprs_questions = build_umbrella_context(data)
+    current_tier = MARCO_TIERS[st.session_state["marco_tier"]]
+    use_slow_audio = current_tier["slow"]
 
     col_thumb, col_ctx = st.columns([1, 3.2])
     with col_thumb:
@@ -191,7 +254,7 @@ def render_parla_inside_lesson(data, lang):
     with col_ctx:
         st.markdown(
             f"<div class='umbrella-banner'>"
-            f"<b>☂️ Lesson Umbrella ({target_lang_name}):</b><br>"
+            f"<b>☂️ Lesson Umbrella ({target_lang_name}) — {current_tier['label']}:</b><br>"
             f"<b>Target Words:</b> {vocab_str}<br>"
             f"<b>Mini-Story:</b> {story_str}"
             f"</div>",
@@ -218,7 +281,7 @@ def render_parla_inside_lesson(data, lang):
         ]
         st.session_state.q_index = 1
         st.session_state['parla_finished'] = False
-        opening_audio = get_audio_bytes(opening_line, tts_lang_code)
+        opening_audio = get_audio_bytes(opening_line, tts_lang_code, slow=use_slow_audio)
         if opening_audio:
             st.session_state['parla_audio'] = opening_audio
             st.session_state['parla_trigger'] = True
@@ -239,7 +302,7 @@ def render_parla_inside_lesson(data, lang):
             else:
                 next_q = "Bravissima! Abbiamo finito le domande. Cosa ti piace di più in questa foto?"
             st.session_state.parla_history.append({"role": "model", "parts": [next_q]})
-            audio_fp = get_audio_bytes(next_q, tts_lang_code)
+            audio_fp = get_audio_bytes(next_q, tts_lang_code, slow=use_slow_audio)
             if audio_fp:
                 st.session_state['parla_audio'] = audio_fp
                 st.session_state['parla_trigger'] = True
@@ -302,23 +365,22 @@ def render_parla_inside_lesson(data, lang):
                     if idx < len(tprs_questions):
                         next_planned_q = tprs_questions[idx]
                         st.session_state.q_index = idx + 1
-                        question_goal = f"Then ask this next simple TPRS question: '{next_planned_q}'"
+                        question_goal = f"Ask this next simple TPRS question: '{next_planned_q}'"
                     else:
-                        question_goal = "Then ask 1 final simple personal question (PQA) connecting the photo to the student's life."
+                        question_goal = "Ask 1 final simple personal question (PQA) connecting the photo to the student's life."
 
-                    tutor_prompt = (
-                        f"You are Marco, a warm male A1 {target_lang_name} TPRS tutor. "
-                        f"Stay strictly inside this photo lesson umbrella — Vocabulary: [{vocab_str}]; Story: [{story_str}]. "
-                        f"1. Gently confirm or recast the student's answer in 1 very short, simple {target_lang_name} sentence. "
-                        f"2. {question_goal} "
-                        f"Keep your entire reply under 2 short sentences at A1 beginner level."
+                    tutor_prompt = current_tier["rules"].format(
+                        lang=target_lang_name,
+                        vocab=vocab_str,
+                        story=story_str,
+                        question_goal=question_goal
                     )
 
                 response = chat.send_message(tutor_prompt)
                 ai_text = response.text.strip()
                 st.session_state.parla_history.append({"role": "model", "parts": [ai_text]})
 
-                audio_fp = get_audio_bytes(ai_text, tts_lang_code)
+                audio_fp = get_audio_bytes(ai_text, tts_lang_code, slow=use_slow_audio)
                 if audio_fp:
                     st.session_state['parla_audio'] = audio_fp
                     st.session_state['parla_trigger'] = True
@@ -326,8 +388,32 @@ def render_parla_inside_lesson(data, lang):
             except Exception as e:
                 st.error(f"Error: {e}")
 
+    # 1–2–3 Post-Conversation Evaluation Card
     if st.session_state.get('parla_finished'):
         st.success("🎉 Session complete! Go to Tab 5️⃣ Save All to download your lesson & transcript.")
+        st.divider()
+        st.subheader("How was Marco's pace & level just now?")
+        st.caption(f"Current setting: **{current_tier['label']}**")
+
+        ec1, ec2, ec3 = st.columns(3)
+        with ec1:
+            if st.button("1 — Easier\n(Falstaff A1)", key="eval_tier_1", use_container_width=True):
+                st.session_state["marco_tier"] = 1
+                st.session_state["parla_finished"] = False
+                st.toast("Switched Marco to Tier 1 (Easier + slow audio)!")
+                st.rerun()
+        with ec2:
+            if st.button("2 — Just Right\n(Guided A1–A2)", key="eval_tier_2", use_container_width=True):
+                st.session_state["marco_tier"] = 2
+                st.session_state["parla_finished"] = False
+                st.toast("Keeping Marco at Tier 2 (Just Right)!")
+                st.rerun()
+        with ec3:
+            if st.button("3 — Harder\n(Natural A2+)", key="eval_tier_3", use_container_width=True):
+                st.session_state["marco_tier"] = 3
+                st.session_state["parla_finished"] = False
+                st.toast("Switched Marco to Tier 3 (Harder)!")
+                st.rerun()
 
     if 'parla_audio' in st.session_state:
         st.markdown("### 🔊 Replay Marco:")
@@ -337,7 +423,7 @@ def render_parla_inside_lesson(data, lang):
             st.session_state['parla_trigger'] = False
 
 # ==========================================
-# 5. MAIN PHOTO UMBRELLA APP
+# 6. MAIN PHOTO UMBRELLA APP
 # ==========================================
 LANG_CONFIG = {
     "🇮🇹 Italian": { "code": "it", "name": "Italian", "super7": "essere, avere, volere, andare, piacere, c'è, potere" },
